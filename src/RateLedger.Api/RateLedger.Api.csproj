@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <WebDir>$(MSBuildProjectDirectory)\..\RateLedger.Web</WebDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RateLedger.Application\RateLedger.Application.csproj" />
+    <ProjectReference Include="..\RateLedger.Infrastructure\RateLedger.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.14">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- Automatski inkrementalni build React frontenda u Visual Studio 2022 -->
+  <ItemGroup>
+    <FrontendBuildInputs Include="$(WebDir)\src\**\*" />
+    <FrontendBuildInputs Include="$(WebDir)\index.html;$(WebDir)\package.json;$(WebDir)\vite.config.ts" />
+  </ItemGroup>
+
+  <Target Name="BuildFrontendForVisualStudio" BeforeTargets="Build"
+          Inputs="@(FrontendBuildInputs)"
+          Outputs="$(MSBuildProjectDirectory)\wwwroot\index.html"
+          Condition="'$(SkipFrontendBuild)' != 'true' And Exists('$(WebDir)\package.json')">
+    <Message Importance="high" Text="RateLedger.Web: Instalacija npm paketa..." Condition="!Exists('$(WebDir)\node_modules')" />
+    <Exec Command="npm ci" WorkingDirectory="$(WebDir)" Condition="!Exists('$(WebDir)\node_modules')" />
+    <Message Importance="high" Text="RateLedger.Web: Build React frontenda u wwwroot..." />
+    <Exec Command="npm run build" WorkingDirectory="$(WebDir)" />
+  </Target>
+
+</Project>

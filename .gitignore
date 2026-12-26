@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.env
+src/RateLedger.Web/node_modules/
+src/RateLedger.Web/dist/
+src/RateLedger.Api/wwwroot/
+TestResults/
+*.log

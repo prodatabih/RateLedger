@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: biztools-kamate-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-rateledger}
+      POSTGRES_USER: ${POSTGRES_USER:-rateledger_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Postavite POSTGRES_PASSWORD u .env fajlu}
+    volumes:
+      - kamate_pg_data:/var/lib/postgresql/data
+    networks:
+      - kamate_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rateledger_admin} -d ${POSTGRES_DB:-rateledger}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: biztools-kamate
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-rateledger};Username=${POSTGRES_USER:-rateledger_admin};Password=${POSTGRES_PASSWORD}"
+      Database__AutoSeed: "true"
+      Seed__AdminEmail: "${SEED_ADMIN_EMAIL:-}"
+      Seed__AdminPassword: "${SEED_ADMIN_PASSWORD:-}"
+      Seed__AdminFullName: "${SEED_ADMIN_FULL_NAME:-}"
+      Smtp__Host: "${SMTP_HOST:-}"
+      Smtp__Port: "${SMTP_PORT:-587}"
+      Smtp__UseSsl: "${SMTP_USE_SSL:-true}"
+      Smtp__Username: "${SMTP_USERNAME:-}"
+      Smtp__Password: "${SMTP_PASSWORD:-}"
+      Smtp__FromEmail: "${SMTP_FROM_EMAIL:-}"
+      Smtp__FromName: "${SMTP_FROM_NAME:-RateLedger — Kamate i krediti}"
+      Smtp__PublicBaseUrl: "${PUBLIC_BASE_URL:-https://kamate.biztools.ba}"
+    volumes:
+      - kamate_dataprotection:/home/app/.aspnet/DataProtection-Keys
+    networks:
+      - web_proxy
+      - kamate_internal
+
+networks:
+  web_proxy:
+    external: true
+  kamate_internal:
+    driver: bridge
+
+volumes:
+  kamate_pg_data:
+  kamate_dataprotection:

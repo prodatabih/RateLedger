@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: rateledger
+          POSTGRES_USER: rateledger_admin
+          POSTGRES_PASSWORD: rateledger_dev_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Frontend typecheck & build
+        working-directory: src/RateLedger.Web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Restore & Build .NET Solution
+        run: dotnet build RateLedger.sln --configuration Release -p:SkipFrontendBuild=true
+
+      - name: Run Unit Tests
+        run: dotnet test tests/RateLedger.UnitTests/RateLedger.UnitTests.csproj --configuration Release --no-build
+
+      - name: Run Integration & MCP Parity Tests
+        env:
+          TEST_PG_HOST: localhost
+          TEST_PG_PORT: "5432"
+          TEST_PG_USER: rateledger_admin
+          TEST_PG_PASSWORD: rateledger_dev_password
+        run: dotnet test tests/RateLedger.IntegrationTests/RateLedger.IntegrationTests.csproj --configuration Release --no-build

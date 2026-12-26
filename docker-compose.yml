@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: rateledger-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rateledger
+      POSTGRES_USER: rateledger_admin
+      POSTGRES_PASSWORD: rateledger_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - rateledger_dev_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rateledger_admin -d rateledger"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  rateledger_dev_pg:
