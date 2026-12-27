@@ -19,11 +19,19 @@ jobs:
           set -euo pipefail
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$CONTABO_SSH_KEY" > ~/.ssh/contabo_deploy
-          chmod 600 ~/.ssh/contabo_deploy
           ssh-keyscan -H "$CONTABO_HOST" >> ~/.ssh/known_hosts
 
-          ssh -i ~/.ssh/contabo_deploy -o BatchMode=yes "$CONTABO_USER@$CONTABO_HOST" bash -s <<'EOF'
+          if printf '%s' "$CONTABO_SSH_KEY" | head -n 1 | grep -q '^-----BEGIN '; then
+            printf '%s\n' "$CONTABO_SSH_KEY" > ~/.ssh/contabo_deploy
+            chmod 600 ~/.ssh/contabo_deploy
+            SSH_CMD=(ssh -i ~/.ssh/contabo_deploy -o BatchMode=yes "$CONTABO_USER@$CONTABO_HOST" bash -s)
+          else
+            sudo apt-get update -qq && sudo apt-get install -y -qq sshpass >/dev/null
+            export SSHPASS="$CONTABO_SSH_KEY"
+            SSH_CMD=(sshpass -e ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no "$CONTABO_USER@$CONTABO_HOST" bash -s)
+          fi
+
+          "${SSH_CMD[@]}" <<'EOF'
             set -euo pipefail
 
             APP_DIR="/opt/biztools/kamate"
