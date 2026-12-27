@@ -112,6 +112,8 @@ public sealed class AuthController(
         if (await db.Tenants.AsNoTracking().AnyAsync(t => t.TaxIdJib == jib, ct))
             throw DomainException.Conflict("TENANT_JIB_EXISTS", "Firma sa ovim JIB-om već postoji u sistemu.");
 
+        var isDefaultAdmin = string.Equals(email, DbSeeder.DefaultAdminEmail, StringComparison.OrdinalIgnoreCase);
+
         var user = new AppUser
         {
             UserName = email,
@@ -121,7 +123,7 @@ public sealed class AuthController(
             IsActive = true,
             MustChangePassword = false,
             IsLinkedToProfile = true,
-            MaxTenantsAllowed = 1,
+            MaxTenantsAllowed = isDefaultAdmin ? 100 : 1,
             CreatedAt = DateTimeOffset.UtcNow
         };
 
@@ -134,7 +136,7 @@ public sealed class AuthController(
             throw DomainException.Validation("REGISTER_FAILED", errMsg);
         }
 
-        await userManager.AddToRoleAsync(user, DbSeeder.SelfServiceRoleName);
+        await userManager.AddToRoleAsync(user, isDefaultAdmin ? DbSeeder.AdminRoleName : DbSeeder.SelfServiceRoleName);
 
         var code = await GenerateUniqueTenantCodeAsync(tenantName, ct);
         var tenant = new Tenant

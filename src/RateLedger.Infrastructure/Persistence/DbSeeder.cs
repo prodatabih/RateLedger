@@ -335,21 +335,50 @@ public static class DbSeeder
         }
     }
 
+    public const string DefaultAdminEmail = "admin@biztools.ba";
+
     private static async Task SeedConfiguredAdminAsync(
         UserManager<AppUser> userManager,
         IConfiguration? configuration)
     {
-        if (configuration is null) return;
+        var configuredEmail = configuration?["Seed:AdminEmail"]?.Trim();
+        var email = string.IsNullOrWhiteSpace(configuredEmail) ? DefaultAdminEmail : configuredEmail;
+        var password = configuration?["Seed:AdminPassword"];
 
-        var email = configuration["Seed:AdminEmail"]?.Trim();
-        var password = configuration["Seed:AdminPassword"];
-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        var existing = await userManager.FindByEmailAsync(email);
+        if (existing is not null)
+        {
+            if (!await userManager.IsInRoleAsync(existing, AdminRoleName))
+            {
+                await userManager.AddToRoleAsync(existing, AdminRoleName);
+            }
+            if (await userManager.IsInRoleAsync(existing, SelfServiceRoleName))
+            {
+                await userManager.RemoveFromRoleAsync(existing, SelfServiceRoleName);
+            }
+
+            var needsUpdate = false;
+            if (!existing.IsActive)
+            {
+                existing.IsActive = true;
+                needsUpdate = true;
+            }
+            if (existing.MaxTenantsAllowed < 100)
+            {
+                existing.MaxTenantsAllowed = 100;
+                needsUpdate = true;
+            }
+            if (needsUpdate)
+            {
+                await userManager.UpdateAsync(existing);
+            }
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(password))
             return;
 
-        if (await userManager.FindByEmailAsync(email) is not null)
-            return;
-
-        var fullName = configuration["Seed:AdminFullName"];
+        var fullName = configuration?["Seed:AdminFullName"];
         var admin = new AppUser
         {
             UserName = email,
