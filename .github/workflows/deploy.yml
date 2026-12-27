@@ -1,0 +1,134 @@
+name: Deploy BizTools Kamate
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy RateLedger to Contabo via SSH
+        env:
+          CONTABO_HOST: ${{ secrets.CONTABO_HOST }}
+          CONTABO_USER: ${{ secrets.CONTABO_USER }}
+          CONTABO_SSH_KEY: ${{ secrets.CONTABO_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$CONTABO_SSH_KEY" > ~/.ssh/contabo_deploy
+          chmod 600 ~/.ssh/contabo_deploy
+          ssh-keyscan -H "$CONTABO_HOST" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/contabo_deploy -o BatchMode=yes "$CONTABO_USER@$CONTABO_HOST" bash -s <<'EOF'
+            set -euo pipefail
+
+            APP_DIR="/opt/biztools/kamate"
+            BILANS_ENV="/opt/biztools/bilans/.env"
+
+            if [ ! -d "$APP_DIR/.git" ]; then
+              mkdir -p "$(dirname "$APP_DIR")"
+              git clone https://github.com/prodatabih/RateLedger.git "$APP_DIR"
+            fi
+
+            cd "$APP_DIR"
+            git fetch origin main
+            git checkout main
+            git pull --ff-only origin main
+
+            # Inicijalno kreiranje .env (sa nasumičnom PG lozinkom i kopiranjem SMTP/admin postavki sa bilans/.env)
+            if [ ! -f "$APP_DIR/.env" ]; then
+              umask 077
+              PG_PASS=$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 28)
+              {
+                echo "POSTGRES_DB=rateledger"
+                echo "POSTGRES_USER=rateledger_admin"
+                echo "POSTGRES_PASSWORD=${PG_PASS}"
+                echo "PUBLIC_BASE_URL=https://kamate.biztools.ba"
+                echo "SMTP_FROM_NAME=BizTools Kamate"
+              } > "$APP_DIR/.env"
+
+              if [ -f "$BILANS_ENV" ]; then
+                grep -E '^(SMTP_HOST|SMTP_PORT|SMTP_USE_SSL|SMTP_USERNAME|SMTP_PASSWORD|SMTP_FROM_EMAIL|SEED_ADMIN_EMAIL|SEED_ADMIN_PASSWORD|SEED_ADMIN_FULL_NAME)=' "$BILANS_ENV" >> "$APP_DIR/.env" || true
+              fi
+              chmod 600 "$APP_DIR/.env"
+              echo "Kreiran inicijalni $APP_DIR/.env (SMTP i admin kopirani sa bilansa ako postoje)."
+            elif [ -f "$BILANS_ENV" ] && ! grep -q '^SMTP_HOST=.\+' "$APP_DIR/.env"; then
+              umask 077
+              grep -vE '^(SMTP_HOST|SMTP_PORT|SMTP_USE_SSL|SMTP_USERNAME|SMTP_PASSWORD|SMTP_FROM_EMAIL|SMTP_FROM_NAME|PUBLIC_BASE_URL)=' "$APP_DIR/.env" > "$APP_DIR/.env.tmp" || true
+              grep -E '^(SMTP_HOST|SMTP_PORT|SMTP_USE_SSL|SMTP_USERNAME|SMTP_PASSWORD|SMTP_FROM_EMAIL)=' "$BILANS_ENV" >> "$APP_DIR/.env.tmp" || true
+              echo "SMTP_FROM_NAME=BizTools Kamate" >> "$APP_DIR/.env.tmp"
+              echo "PUBLIC_BASE_URL=https://kamate.biztools.ba" >> "$APP_DIR/.env.tmp"
+              mv "$APP_DIR/.env.tmp" "$APP_DIR/.env"
+              chmod 600 "$APP_DIR/.env"
+              echo "Dopunjene SMTP postavke iz $BILANS_ENV."
+            fi
+
+            docker compose -f docker-compose.prod.yml up -d --build
+            docker image prune -f
+
+            # Sačekaj da lokalni kontejner bude zdrav
+            for i in $(seq 1 30); do
+              if docker exec biztools-kamate curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+                echo "Kontejner biztools-kamate je zdrav."
+                break
+              fi
+              sleep 2
+            done
+            docker exec biztools-kamate curl -fsS http://127.0.0.1:8080/health
+            echo ""
+
+            # Pronađi host putanju Caddyfile-a iz caddy-proxy kontejnera
+            CADDYFILE=$(docker inspect caddy-proxy --format '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)
+            if [ -z "$CADDYFILE" ]; then
+              for candidate in /opt/caddy/Caddyfile /opt/biztools/caddy/Caddyfile /etc/caddy/Caddyfile; do
+                if [ -f "$candidate" ]; then
+                  CADDYFILE="$candidate"
+                  break
+                fi
+              done
+            fi
+
+            if [ -n "$CADDYFILE" ] && [ -f "$CADDYFILE" ]; then
+              if ! grep -q 'kamate\.biztools\.ba' "$CADDYFILE"; then
+                echo "Dodajem blok kamate.biztools.ba u $CADDYFILE..."
+                cp "$CADDYFILE" "${CADDYFILE}.bak.kamate"
+                printf '\nkamate.biztools.ba {\n    encode gzip zstd\n    reverse_proxy biztools-kamate:8080\n}\n' >> "$CADDYFILE"
+                if docker exec -w /etc/caddy caddy-proxy caddy validate --config /etc/caddy/Caddyfile; then
+                  docker exec -w /etc/caddy caddy-proxy caddy reload --config /etc/caddy/Caddyfile
+                  rm -f "${CADDYFILE}.bak.kamate"
+                  echo "Caddy uspješno validiran i osvježen."
+                else
+                  mv "${CADDYFILE}.bak.kamate" "$CADDYFILE"
+                  echo "Caddy validacija nije prošla — vraćen prethodni Caddyfile!"
+                  exit 1
+                fi
+              else
+                echo "Blok kamate.biztools.ba već postoji u $CADDYFILE."
+              fi
+            else
+              echo "UPOZORENJE: Caddyfile nije pronađen automatski."
+              exit 1
+            fi
+          EOF
+
+      - name: Verify live HTTPS endpoints
+        run: |
+          set -euo pipefail
+          # Sačekaj izdavanje Let's Encrypt certifikata pri prvom pokretanju
+          for i in $(seq 1 18); do
+            if curl -fsS https://kamate.biztools.ba/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 5
+          done
+          curl -fsS https://kamate.biztools.ba/health
+          echo ""
+          curl -fsS https://kamate.biztools.ba/api/v1/health
+          echo ""
+          curl -fsS -o /dev/null https://kamate.biztools.ba/
+          curl -fsS -H "Content-Type: application/json" -d '{"email":"smtp-probe@invalid.local"}' https://kamate.biztools.ba/api/v1/auth/forgot-password | grep -q '"smtpConfigured":true'
+          echo "Svi produkcijski endpointi i SMTP su verifikovani na https://kamate.biztools.ba!"
