@@ -132,6 +132,22 @@ forwardedOptions.KnownNetworks.Clear();
 forwardedOptions.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedOptions);
 
+if (app.Environment.IsDevelopment())
+{
+    // U Preview iframe-u preko HTTPS proxy-ja pregledač zahtijeva SameSite=None; Secure za kolačić sesije.
+    app.UseCookiePolicy(new CookiePolicyOptions
+    {
+        OnAppendCookie = ctx =>
+        {
+            if (ctx.Context.Request.IsHttps && ctx.CookieOptions.SameSite == SameSiteMode.Lax)
+            {
+                ctx.CookieOptions.SameSite = SameSiteMode.None;
+                ctx.CookieOptions.Secure = true;
+            }
+        }
+    });
+}
+
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<DomainExceptionMiddleware>();
 

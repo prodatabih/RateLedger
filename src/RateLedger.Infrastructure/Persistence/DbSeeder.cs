@@ -221,9 +221,10 @@ public static class DbSeeder
         }
 
         // Demo firma za razvojno testiranje ako nijedna ne postoji
-        if (!await db.Tenants.AnyAsync(ct))
+        var demoTenant = await db.Tenants.FirstOrDefaultAsync(t => t.Code == "DEMO", ct);
+        if (demoTenant is null)
         {
-            db.Tenants.Add(new Tenant
+            demoTenant = new Tenant
             {
                 Code = "DEMO",
                 Name = "Demo Kompanija d.o.o.",
@@ -233,7 +234,103 @@ public static class DbSeeder
                 Address = "Zmaja od Bosne 1",
                 City = "Sarajevo",
                 IsActive = true
-            });
+            };
+            db.Tenants.Add(demoTenant);
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (!await db.InterestCases.AnyAsync(c => c.TenantId == demoTenant.Id, ct))
+        {
+            var inv1 = new InterestInvoice
+            {
+                TenantId = demoTenant.Id,
+                InvoiceNumber = "RN-2026-014",
+                IssueDate = new DateOnly(2026, 1, 10),
+                DueDate = new DateOnly(2026, 1, 25),
+                Amount = 12500.00m,
+                Description = "Isporuka opreme po ugovoru 01/26"
+            };
+            var inv2 = new InterestInvoice
+            {
+                TenantId = demoTenant.Id,
+                InvoiceNumber = "RN-2026-038",
+                IssueDate = new DateOnly(2026, 3, 5),
+                DueDate = new DateOnly(2026, 3, 20),
+                Amount = 8400.00m,
+                Description = "Održavanje i montaža — Q1"
+            };
+
+            var demoCase = new InterestCase
+            {
+                TenantId = demoTenant.Id,
+                CaseNumber = "KL-2026-001",
+                Title = "Obračun zatezne kamate — Kupac Primjer d.o.o.",
+                PartnerName = "Kupac Primjer d.o.o.",
+                PartnerJib = "4200000008888",
+                PartnerAddress = "Maršala Tita 15, Sarajevo",
+                Currency = "BAM",
+                CalculationDate = DateOnly.FromDateTime(DateTime.UtcNow),
+                RateType = InterestRateType.StatutoryFBiH,
+                Method = InterestCalculationMethod.Proportional,
+                DayCount = DayCountConvention.ActualActual,
+                AllocationOrder = PaymentAllocationOrder.PrincipalFirst,
+                CapInterestAtPrincipal = true,
+                Invoices = [inv1, inv2],
+                Payments =
+                [
+                    new InterestPayment
+                    {
+                        TenantId = demoTenant.Id,
+                        ReferenceNumber = "IZV-042",
+                        PaymentDate = new DateOnly(2026, 4, 15),
+                        Amount = 7000.00m,
+                        LinkedInvoiceId = inv1.Id,
+                        Description = "Djelimična uplata po opomeni"
+                    }
+                ]
+            };
+            db.InterestCases.Add(demoCase);
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (!await db.LoanPlans.AnyAsync(p => p.TenantId == demoTenant.Id, ct))
+        {
+            db.LoanPlans.AddRange(
+                new LoanPlan
+                {
+                    TenantId = demoTenant.Id,
+                    Name = "Investicijski kredit — Ponuda A",
+                    BankName = "Banka A (Fiksna stopa)",
+                    Currency = "BAM",
+                    DisbursementDate = DateOnly.FromDateTime(DateTime.UtcNow),
+                    PrincipalAmount = 100000m,
+                    TermMonths = 60,
+                    NominalAnnualRatePct = 5.45m,
+                    BankQuotedEksPct = 6.18m,
+                    RepaymentType = LoanRepaymentType.Annuity,
+                    ProcessingFeePct = 1.00m,
+                    ProcessingFeeHandling = LoanFeeHandling.DeductedUpfront,
+                    MonthlyAccountFee = 6.00m,
+                    UpfrontOtherCosts = 250m
+                },
+                new LoanPlan
+                {
+                    TenantId = demoTenant.Id,
+                    Name = "Investicijski kredit — Ponuda B",
+                    BankName = "Banka B (Niža NKS, viša obrada)",
+                    Currency = "BAM",
+                    DisbursementDate = DateOnly.FromDateTime(DateTime.UtcNow),
+                    PrincipalAmount = 100000m,
+                    TermMonths = 60,
+                    NominalAnnualRatePct = 5.20m,
+                    BankQuotedEksPct = 6.45m,
+                    RepaymentType = LoanRepaymentType.Annuity,
+                    ProcessingFeePct = 2.00m,
+                    ProcessingFeeHandling = LoanFeeHandling.DeductedUpfront,
+                    MonthlyAccountFee = 10.00m,
+                    UpfrontOtherCosts = 400m
+                }
+            );
             await db.SaveChangesAsync(ct);
         }
     }
